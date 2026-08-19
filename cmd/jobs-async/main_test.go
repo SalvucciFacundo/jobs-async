@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +82,48 @@ func TestRunStartsAndShutsDownWithFakes(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not exit within 5s of cancellation")
+	}
+}
+
+// TestIsAPIPath verifies the SPA/API routing split.
+func TestIsAPIPath(t *testing.T) {
+	api := []string{"/jobs", "/jobs/abc", "/api/jobs/stream", "/healthz", "/metrics"}
+	spa := []string{"/", "/dashboard", "/jobs-extra", "/jobsx"}
+	for _, p := range api {
+		if !isAPIPath(p) {
+			t.Errorf("isAPIPath(%q) = false, want true", p)
+		}
+	}
+	for _, p := range spa {
+		if isAPIPath(p) {
+			t.Errorf("isAPIPath(%q) = true, want false", p)
+		}
+	}
+}
+
+// TestCombinedHandlerRoutesAPIPaths verifies the combined handler sends API
+// paths to the API handler and everything else to the SPA.
+func TestCombinedHandlerRoutesAPIPaths(t *testing.T) {
+	var apiHits, spaHits int
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apiHits++ })
+	static := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { spaHits++ })
+	h := combinedHandler(api, static)
+
+	for _, p := range []string{"/healthz", "/metrics", "/jobs", "/api/jobs/stream"} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if apiHits != 4 {
+		t.Errorf("api handler hits = %d, want 4", apiHits)
+	}
+	if spaHits != 0 {
+		t.Errorf("spa handler hits = %d, want 0", spaHits)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if spaHits != 1 {
+		t.Errorf("spa handler hits = %d, want 1", spaHits)
 	}
 }
 
