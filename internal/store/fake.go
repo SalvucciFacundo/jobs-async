@@ -61,7 +61,7 @@ func (f *Fake) CreateJob(_ context.Context, j *jobs.Job) (*jobs.Job, bool, error
 	defer f.mu.Unlock()
 	if j.IdempotencyKey != nil {
 		if existing, ok := f.byKey[*j.IdempotencyKey]; ok {
-			return existing, false, nil
+			return cloneJob(existing), false, nil
 		}
 	}
 	now := f.now()
@@ -74,7 +74,9 @@ func (f *Fake) CreateJob(_ context.Context, j *jobs.Job) (*jobs.Job, bool, error
 	if cp.IdempotencyKey != nil {
 		f.byKey[*cp.IdempotencyKey] = cp
 	}
-	return cp, true, nil
+	// Return a defensive copy so the caller never shares the live map entry
+	// that workers mutate concurrently (data race otherwise).
+	return cloneJob(cp), true, nil
 }
 
 // Get returns a job by id.
