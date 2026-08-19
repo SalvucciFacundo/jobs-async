@@ -323,3 +323,80 @@ func TestRunRecoversAbandonedEntryAtStartup(t *testing.T) {
 		t.Errorf("recovered entry must be acked, got %d residual entries", len(entries))
 	}
 }
+
+// TestOnTransitionSuccess verifies the OnTransition callback fires with the
+// job in its post-transition (succeeded) state after a successful process.
+func TestOnTransitionSuccess(t *testing.T) {
+	st, q, h := store.NewFake(), queue.NewFake(), newTestHandler(t)
+	ctx := context.Background()
+	if err := q.EnsureGroup(ctx); err != nil {
+		t.Fatalf("EnsureGroup error: %v", err)
+	}
+
+	var mu sync.Mutex
+	var seen []jobs.Status
+	notified := make(chan jobs.Status, 1)
+	w := NewWorker(st, q, h, "test-worker", slog.New(slog.DiscardHandler), Options{
+		BatchSize:     10,
+		BlockDuration: 50 * time.Millisecond,
+		ClaimMinIdle:  time.Millisecond,
+		OnTransition: func(job *jobs.Job) {
+			mu.Lock()
+			seen = append(seen, job.Status)
+			mu.Unlock()
+			notified <- job.Status
+		},
+	})
+
+	job := createPending(t, st, `{"kind":"demo"}`, 5)
+	if err := q.Publish(ctx, job.ID); err != nil {
+		t.Fatalf("Publish error: %v", err)
+	}
+
+	w.processEntry(ctx, readOne(t, q))
+
+	select {
+	case status := <-notified:
+		if status != jobs.Succeeded {
+			t.Errorf("OnTransition got status %q, want %q", status, jobs.Succeeded)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnTransition was not invoked")
+	}
+}
+
+// TestOnTransitionDLQ verifies the OnTransition callback fires with the job in
+// the DLQ state once retries are exhausted.
+func TestOnTransitionDLQ(t *testing.T) {
+	st, q, h := store.NewFake(), queue.NewFake(), newTestHandler(t)
+	ctx := context.Background()
+	if err := q.EnsureGroup(ctx); err != nil {
+		t.Fatalf("EnsureGroup error: %v", err)
+	}
+
+	notified := make(chan jobs.Status, 1)
+	w := NewWorker(st, q, h, "test-worker", slog.New(slog.DiscardHandler), Options{
+		BatchSize:     10,
+		BlockDuration: 50 * time.Millisecond,
+		ClaimMinIdle:  time.Millisecond,
+		OnTransition: func(job *jobs.Job) {
+			notified <- job.Status
+		},
+	})
+
+	job := createPending(t, st, `{"fail":true}`, 1) // first attempt fails → exhausted → DLQ
+	if err := q.Publish(ctx, job.ID); err != nil {
+		t.Fatalf("Publish error: %v", err)
+	}
+
+	w.processEntry(ctx, readOne(t, q))
+
+	select {
+	case status := <-notified:
+		if status != jobs.DLQ {
+			t.Errorf("OnTransition got status %q, want %q", status, jobs.DLQ)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnTransition was not invoked")
+	}
+}
