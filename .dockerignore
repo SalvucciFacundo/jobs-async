@@ -1,0 +1,15 @@
+# VCS and tooling state.
+.git
+.atl
+openspec
+bin
+
+# Frontend source and dependencies: the built dashboard is already embedded
+# in the binary (internal/web/dist), so the toolchain and sources are not
+# needed in the image build.
+/web
+/node_modules
+
+# Test artifacts.
+coverage.out
+coverage.html
