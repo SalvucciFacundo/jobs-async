@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"log/slog"
@@ -54,7 +55,7 @@ func TestRunStartsAndShutsDownWithFakes(t *testing.T) {
 	ready := make(chan struct{})
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- run(runCtx, logger, cfg, deps{store: st, queue: q}, func() { close(ready) })
+		errCh <- run(runCtx, logger, cfg, deps{store: st, queue: q}, func(_ string) { close(ready) })
 	}()
 
 	select {
@@ -147,5 +148,88 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("JOB_WORKERS", "999")
 	if _, err := config.Load(); err == nil {
 		t.Fatal("config.Load() with JOB_WORKERS=999 must fail")
+	}
+}
+
+// TestSSELiveEventWiring proves the full wiring that the earlier verify flagged
+// as missing: a durable job transition (processed by the worker through the
+// supervisor) is broadcast to the SSE hub, so a connected dashboard client
+// receives a live "job" event — not only the snapshot replay on connect.
+func TestSSELiveEventWiring(t *testing.T) {
+	st := store.NewFake()
+	q := queue.NewFake()
+	ctx := context.Background()
+	if err := q.EnsureGroup(ctx); err != nil {
+		t.Fatalf("EnsureGroup error: %v", err)
+	}
+
+	logger, _ := testLogger()
+	cfg := testConfig()
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	addrCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- run(runCtx, logger, cfg, deps{store: st, queue: q}, func(addr string) { addrCh <- addr })
+	}()
+
+	var baseURL string
+	select {
+	case baseURL = <-addrCh:
+	case err := <-errCh:
+		t.Fatalf("run failed before ready: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not become ready within 5s")
+	}
+
+	// Open an SSE client first so it is subscribed before the job transitions.
+	ssURL := "http://" + baseURL + "/api/jobs/stream"
+	req, err := http.NewRequest(http.MethodGet, ssURL, nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("SSE connect: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("SSE status = %d, want 200", resp.StatusCode)
+	}
+
+	// Enqueue a job via the API; the fake worker processes it to succeeded.
+	createBody := `{"type":"demo","payload":{"kind":"wiring-test"}}`
+	presp, err := http.Post("http://"+baseURL+"/jobs", "application/json", strings.NewReader(createBody))
+	if err != nil {
+		t.Fatalf("POST /jobs: %v", err)
+	}
+	presp.Body.Close()
+	if presp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /jobs status = %d, want 201", presp.StatusCode)
+	}
+
+	// Read SSE frames until we observe a live "job" event (kind job) for the
+	// processed job. The snapshot replay happens on connect and may be seen
+	// first; we specifically wait for an event: job line.
+	reader := bufio.NewReader(resp.Body)
+	deadline := time.After(5 * time.Second)
+	seenLive := false
+	for !seenLive {
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for a live SSE 'job' event")
+		default:
+		}
+		line, rerr := reader.ReadString('\n')
+		if rerr != nil {
+			t.Fatalf("read SSE frame: %v", rerr)
+		}
+		if strings.HasPrefix(line, "event: job") {
+			// Consume the following data: line to complete the frame.
+			_, _ = reader.ReadString('\n')
+			seenLive = true
+		}
 	}
 }
