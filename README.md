@@ -171,4 +171,4 @@ make integration-verify  # manual end-to-end flow against real Redis + PostgreSQ
 `make integration-verify` is a documented manual harness (no testcontainers,
 by design): start real Redis and PostgreSQL, run `make migrate`, launch the
 service, and exercise enqueue → retry → DLQ, `/healthz`, `/metrics`, the SSE
-stream, a live worker resize, and a mid-job restart.
+stream, a live worker resize, and a mid-job restart.# Rebuild trigger 1787177535
