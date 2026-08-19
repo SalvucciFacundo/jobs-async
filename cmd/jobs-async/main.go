@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 
 	"jobs-async/internal/config"
 	"jobs-async/internal/httpapi"
+	"jobs-async/internal/jobs"
 	"jobs-async/internal/metrics"
 	"jobs-async/internal/queue"
 	"jobs-async/internal/scheduler"
@@ -40,6 +42,10 @@ const (
 	// schedulerInterval and schedulerBatchSize bound the ZSET promotion loop.
 	schedulerInterval  = time.Second
 	schedulerBatchSize = 100
+
+	// reconciliationInterval bounds how often the publish-gap and stale-lease
+	// loops scan the store for jobs that need recovery.
+	reconciliationInterval = 10 * time.Second
 
 	// connectTimeout bounds the initial PostgreSQL and Redis connectivity
 	// checks.
@@ -154,8 +160,9 @@ func openQueue(cfg config.Config) (*queue.Redis, error) {
 // run wires the scheduler, supervisor, SSE hub, and HTTP surface, then blocks
 // until ctx is canceled or the server fails. On cancellation it drains the
 // worker pool, closes the hub, and shuts down the HTTP server. onReady, when
-// non-nil, is called once the server is listening (test hook).
-func run(ctx context.Context, logger *slog.Logger, cfg config.Config, d deps, onReady func()) error {
+// non-nil, is called once the server is listening with the bound address (test
+// hook that lets callers learn the ephemeral port).
+func run(ctx context.Context, logger *slog.Logger, cfg config.Config, d deps, onReady func(addr string)) error {
 	// Create the consumer group before any worker starts so reads never race
 	// group creation; a failure here is a clean startup error.
 	if err := d.queue.EnsureGroup(ctx); err != nil {
@@ -168,12 +175,25 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config, d deps, on
 	hub := sse.NewHub(d.store, sse.Options{})
 	defer hub.Close()
 
+	// Broadcast every durable job transition to the SSE hub so the dashboard
+	// updates in real time (not only via the snapshot replay on connect).
+	onTransition := func(job *jobs.Job) {
+		data, err := json.Marshal(job)
+		if err != nil {
+			logger.Error("marshal job for SSE event", "job_id", job.ID, "error", err)
+			return
+		}
+		hub.Publish(sse.Event{Kind: "job", Data: string(data)})
+	}
+
 	supervisor := worker.NewSupervisor(
 		d.store,
 		d.queue,
 		worker.NewDemoHandler(logger, worker.DemoOptions{}),
 		logger,
-		worker.SupervisorOptions{},
+		worker.SupervisorOptions{
+			Worker: worker.Options{OnTransition: onTransition},
+		},
 	)
 	go supervisor.Run(ctx)
 
@@ -186,6 +206,11 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config, d deps, on
 
 	sched := scheduler.New(d.queue, logger)
 	go sched.Run(ctx, schedulerInterval, schedulerBatchSize)
+
+	// Reconciliation loops: republish jobs stranded by the non-atomic
+	// DB-commit → Redis-publish gap, and reset running jobs whose lease
+	// (heartbeat) expired. These keep the system self-healing in production.
+	go runReconciliation(ctx, logger, d.store, d.queue, cfg)
 
 	api := httpapi.New(httpapi.Options{
 		Store:             d.store,
@@ -226,7 +251,7 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config, d deps, on
 		"xautoclaim_visibility", cfg.XAutoclaimVisibility.String(),
 	)
 	if onReady != nil {
-		onReady()
+		onReady(ln.Addr().String())
 	}
 
 	select {
@@ -271,4 +296,61 @@ func isAPIPath(p string) bool {
 	return p == "/jobs" || strings.HasPrefix(p, "/jobs/") ||
 		strings.HasPrefix(p, "/api/") ||
 		p == "/healthz" || p == "/metrics"
+}
+
+// runReconciliation periodically scans for jobs that need self-healing and
+// repairs them:
+//   - ReconcileUnpublished republishes pending jobs that were committed to
+//     PostgreSQL but never reached the Redis stream (the publish-gap).
+//   - ReconcileStaleRunning resets running jobs whose lease expired (crash or
+//     abandoned worker) back to pending so they are retried.
+//
+// It runs until ctx is canceled.
+func runReconciliation(ctx context.Context, logger *slog.Logger, st store.Store, q queue.Queue, cfg config.Config) {
+	ticker := time.NewTicker(reconciliationInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		// Publish-gap: republish jobs that were committed but never queued.
+		ids, err := st.ReconcileUnpublished(ctx, cfg.PublishGapThreshold)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("publish-gap reconciliation failed", "error", err)
+			}
+			continue
+		}
+		for _, id := range ids {
+			if err := q.Publish(ctx, id); err != nil {
+				if ctx.Err() == nil {
+					logger.Error("republish stranded job", "job_id", id, "error", err)
+				}
+				continue
+			}
+			logger.Info("republished stranded job", "job_id", id)
+		}
+
+		// Stale-lease: reset running jobs with an expired heartbeat to pending.
+		ids, err = st.ReconcileStaleRunning(ctx, cfg.JobTimeout)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("stale-lease reconciliation failed", "error", err)
+			}
+			continue
+		}
+		for _, id := range ids {
+			if err := q.Publish(ctx, id); err != nil {
+				if ctx.Err() == nil {
+					logger.Error("republish recovered job", "job_id", id, "error", err)
+				}
+				continue
+			}
+			logger.Info("recovered stale running job", "job_id", id)
+		}
+	}
 }
