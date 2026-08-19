@@ -13,7 +13,7 @@ BINARY   := bin/jobs-async
 VERSION  := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS  := -X main.version=$(VERSION)
 
-.PHONY: run build test test-race vet lint fmt migrate web-build web-install docker-build integration-verify
+.PHONY: run build test test-race vet lint fmt migrate web-test web-build web-install docker-build integration-verify
 
 ## run: start the service against real Redis/PostgreSQL (env vars required).
 run:
@@ -36,6 +36,8 @@ vet:
 	go vet ./...
 
 ## lint: run golangci-lint when installed, falling back to go vet.
+## golangci-lint is not required for local development: .golangci.yml is
+## checked in as the source of truth, and CI installs golangci-lint itself.
 lint:
 	@if command -v golangci-lint >/dev/null 2>&1; then \
 		golangci-lint run ./...; \
@@ -53,17 +55,22 @@ migrate:
 	@test -n "$$DATABASE_URL" || (echo "DATABASE_URL is required" >&2; exit 1)
 	psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_create_jobs.sql
 
-## web-install: install the dashboard dependencies (web/ lands in the frontend batch).
+## web-test: run the dashboard unit tests.
+web-test:
+	@test -d web || (echo "web/ does not exist yet" >&2; exit 1)
+	cd web && npm test
+
+## web-install: install the dashboard dependencies.
 web-install:
-	@test -d web || (echo "web/ does not exist yet (frontend work unit pending)" >&2; exit 1)
+	@test -d web || (echo "web/ does not exist yet" >&2; exit 1)
 	cd web && npm ci
 
 ## web-build: build the React dashboard into internal/web/dist (embedded in the binary).
 web-build:
-	@test -d web || (echo "web/ does not exist yet (frontend work unit pending)" >&2; exit 1)
+	@test -d web || (echo "web/ does not exist yet" >&2; exit 1)
 	cd web && npm run build
 
-## docker-build: build the service image (Dockerfile lands in the release batch).
+## docker-build: build the service image (multi-stage, requires Docker).
 docker-build:
 	docker build -t jobs-async .
 
