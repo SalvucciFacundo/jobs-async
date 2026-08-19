@@ -9,9 +9,9 @@
 ## Phase 2: Backend Work Units (9)
 - [x] 2.1 RED/GREEN: test then implement Redis stream/ZSET publish, read, claim, ACK, schedule, bounded promotion, and group setup in `internal/queue/queue.go`; verify `go test ./internal/queue`; runtime N/A until integration decision.
 - [x] 2.2 RED/GREEN: test then implement conditional claim, `Transition`, `Fail` (canonical name; not `FailJob`), reconciliation, force-fail, and list methods in `internal/store`; verify `go test ./internal/store`.
-- [ ] 2.3 RED/GREEN: test then implement cancellable bounded-batch scheduler in `internal/scheduler/scheduler.go`; verify cancellation and batch limits with `go test ./internal/scheduler`.
-- [ ] 2.4 RED/GREEN: test then implement claim→`GetJob`→process→transition→ACK flow, retry/DLQ handling, and `Ack(ctx, entryID)` using stream/group config in `internal/worker/{handler,worker}.go`; verify `go test ./internal/worker`.
-- [ ] 2.5 RED/GREEN: test then implement live-resize ownership, cancellation, XAUTOCLAIM, and graceful drain in `internal/worker/supervisor.go`; verify `go test -race ./internal/worker`.
+- [x] 2.3 RED/GREEN: test then implement cancellable bounded-batch scheduler in `internal/scheduler/scheduler.go`; verify cancellation and batch limits with `go test ./internal/scheduler`.
+- [x] 2.4 RED/GREEN: test then implement claim→`GetJob`→process→transition→ACK flow, retry/DLQ handling, and `Ack(ctx, entryID)` using stream/group config in `internal/worker/{handler,worker}.go`; verify `go test ./internal/worker`.
+- [x] 2.5 RED/GREEN: test then implement live-resize ownership, cancellation, XAUTOCLAIM, and graceful drain in `internal/worker/supervisor.go`; verify `go test -race ./internal/worker`.
 - [ ] 2.6 RED/GREEN: test then implement bounded SSE replay/fan-out and slow-client disconnect in `internal/sse/hub.go`; type `Event.Data` consistently as JSON payload (string or typed envelope, chosen once); verify `go test ./internal/sse`.
 - [ ] 2.7 RED/GREEN: test then implement REST/SSE/health/metrics handlers in `internal/httpapi/{server,handlers}.go` and `internal/metrics/metrics.go`; verify `go test ./internal/httpapi ./internal/metrics`.
 - [ ] 2.8 RED/GREEN: test then wire config, dependencies, signal lifecycle, scheduler, supervisor, and embedded assets in `cmd/jobs-async/main.go` and `internal/web/embed.go`; verify `go test ./cmd/jobs-async/...`.
