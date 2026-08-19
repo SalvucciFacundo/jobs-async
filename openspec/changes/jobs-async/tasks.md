@@ -14,8 +14,8 @@
 - [x] 2.5 RED/GREEN: test then implement live-resize ownership, cancellation, XAUTOCLAIM, and graceful drain in `internal/worker/supervisor.go`; verify `go test -race ./internal/worker`.
 - [x] 2.6 RED/GREEN: test then implement bounded SSE replay/fan-out and slow-client disconnect in `internal/sse/hub.go`; type `Event.Data` consistently as JSON payload (string or typed envelope, chosen once); verify `go test ./internal/sse`.
 - [x] 2.7 RED/GREEN: test then implement REST/SSE/health/metrics handlers in `internal/httpapi/{server,handlers}.go` and `internal/metrics/metrics.go`; verify `go test ./internal/httpapi ./internal/metrics`.
-- [ ] 2.8 RED/GREEN: test then wire config, dependencies, signal lifecycle, scheduler, supervisor, and embedded assets in `cmd/jobs-async/main.go` and `internal/web/embed.go`; verify `go test ./cmd/jobs-async/...`.
-- [ ] 2.9 RED/GREEN: decide testcontainers scope: retain unit fakes by default, add `//go:build integration` PostgreSQL/Redis tests only if approved, document commands and dependencies; verify `go test ./...` and tagged tests when enabled.
+- [x] 2.8 RED/GREEN: test then wire config, dependencies, signal lifecycle, scheduler, supervisor, and embedded assets in `cmd/jobs-async/main.go` and `internal/web/embed.go`; verify `go test ./cmd/jobs-async/...`.
+- [x] 2.9 RED/GREEN: decide testcontainers scope: retain unit fakes by default, add `//go:build integration` PostgreSQL/Redis tests only if approved, document commands and dependencies; verify `go test ./...` and tagged tests when enabled. — DECISION: unit fakes by default (per proposal); Redis verified via embedded miniredis; no testcontainers; manual integration flow documented in Makefile (`integration-verify`).
 
 ## Phase 3: Frontend Work Unit (10)
 - [ ] 3.1 RED/GREEN: add UI tests, then build `web/` Industrial React/Vite/TS/Tailwind dashboard with typed EventSource hook, real job table/timeline, enqueue form, fail button, status filter, and connection indicator; verify `npm test`/`npm run build` (or documented equivalent).
