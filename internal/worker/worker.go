@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jobs-async/internal/config"
 	"jobs-async/internal/jobs"
 	"jobs-async/internal/queue"
@@ -27,6 +29,11 @@ type Options struct {
 	// ClaimMinIdle is the minimum idle time before an abandoned entry is
 	// reclaimable via XAUTOCLAIM. Defaults to the configured visibility.
 	ClaimMinIdle time.Duration
+	// OnTransition, when set, is invoked with the job after each durable
+	// state transition (succeeded, retry, or dlq). It lets callers broadcast
+	// the live state change (e.g. to the SSE hub). It must not block the
+	// worker loop for long.
+	OnTransition func(job *jobs.Job)
 }
 
 func (o Options) withDefaults() Options {
@@ -58,13 +65,14 @@ type Worker struct {
 
 // NewWorker returns a worker with the given consumer name and options.
 func NewWorker(st store.Store, q queue.Queue, h Handler, name string, logger *slog.Logger, opts Options) *Worker {
+	opts = opts.withDefaults()
 	return &Worker{
 		store:   st,
 		queue:   q,
 		handler: h,
 		name:    name,
 		logger:  logger,
-		opts:    opts.withDefaults(),
+		opts:    opts,
 	}
 }
 
@@ -164,7 +172,25 @@ func (w *Worker) handleSuccess(ctx context.Context, entry queue.StreamEntry, job
 		return true
 	}
 	w.ack(ctx, entry.EntryID)
+	w.notify(ctx, job.ID)
 	return true
+}
+
+// notify reloads the job from the store after a durable transition and invokes
+// the OnTransition callback so live consumers (e.g. the SSE hub) observe the
+// resulting state. A failed reload or a nil callback is non-fatal.
+func (w *Worker) notify(ctx context.Context, jobID uuid.UUID) {
+	if w.opts.OnTransition == nil {
+		return
+	}
+	job, err := w.store.Get(ctx, jobID)
+	if err != nil {
+		if ctx.Err() == nil {
+			w.logger.Warn("reload job for notification failed", "job_id", jobID, "error", err)
+		}
+		return
+	}
+	w.opts.OnTransition(job)
 }
 
 // handleFailure records the failure durably, schedules a retry or leaves the
@@ -187,6 +213,7 @@ func (w *Worker) handleFailure(ctx context.Context, entry queue.StreamEntry, job
 		}
 	}
 	w.ack(ctx, entry.EntryID)
+	w.notify(ctx, job.ID)
 	return true
 }
 
