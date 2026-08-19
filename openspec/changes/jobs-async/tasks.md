@@ -18,7 +18,7 @@
 - [x] 2.9 RED/GREEN: decide testcontainers scope: retain unit fakes by default, add `//go:build integration` PostgreSQL/Redis tests only if approved, document commands and dependencies; verify `go test ./...` and tagged tests when enabled. — DECISION: unit fakes by default (per proposal); Redis verified via embedded miniredis; no testcontainers; manual integration flow documented in Makefile (`integration-verify`).
 
 ## Phase 3: Frontend Work Unit (10)
-- [ ] 3.1 RED/GREEN: add UI tests, then build `web/` Industrial React/Vite/TS/Tailwind dashboard with typed EventSource hook, real job table/timeline, enqueue form, fail button, status filter, and connection indicator; verify `npm test`/`npm run build` (or documented equivalent).
+- [x] 3.1 RED/GREEN: add UI tests, then build `web/` Industrial React/Vite/TS/Tailwind dashboard with typed EventSource hook, real job table/timeline, enqueue form, fail button, status filter, and connection indicator; verify `npm test`/`npm run build` (or documented equivalent). — DONE: `web/` Vite+React+TS+Tailwind build; `npm test` (13 vitest cases on dedupe/upsert/backoff) and `npm run build` green; `go build ./...` and `go test ./internal/web/...` green with the embedded dist.
 
 ## Phase 4: Integration and Release
 - [ ] 4.1 Run `gofmt -s -w .`, `go vet ./...`, `golangci-lint run`, `go test -race ./...`; exercise enqueue→retry→DLQ, restart recovery, duplicate key, SSE, resize, `/healthz`, and `/metrics`.
