@@ -1,0 +1,47 @@
+# SDD Config — Jobs-asincronicos
+# Initialized: 2026-08-19
+
+context: |
+  Async job processing system (resilience demo).
+  Go backend + Redis queues (LMOVE/BLPOP) + PostgreSQL job state.
+  React frontend (Vite + TypeScript + Tailwind) served by Go binary.
+  Deploy: Dokploy, port 8080. Observability: /metrics Prometheus + slog.
+  Pattern: enqueue → worker pool → process → retry w/ backoff → DLQ.
+  Concurrency: configurable worker pool, atomic Redis ops, idempotency keys.
+
+strict_tdd: true
+
+testing:
+  go:
+    command: "go test ./..."
+    framework: "Go standard testing"
+    coverage: "go test -cover ./..."
+    race_detection: "go test -race ./..."
+    layers:
+      unit: true
+      integration: false   # requires Redis/PostgreSQL — needs testcontainers or mocks
+      e2e: false           # not applicable for backend-only test suite
+    quality:
+      linter: "golangci-lint run"
+      formatter: "gofmt -s -w ."
+      type_checker: "go vet ./..."
+    notes: |
+      Unit tests: Go standard testing + table-driven.
+      Integration tests: will need testcontainers-go or dockertest for Redis/PostgreSQL.
+      No go.mod yet — project not initialized. go test available via Go 1.26.5 toolchain.
+
+phases:
+  proposal:
+    required: [intent, scope, approach, risks]
+  spec:
+    required: [requirements, scenarios, out_of_scope]
+  design:
+    required: [architecture, interfaces, data_model, dependencies]
+  tasks:
+    required: [task_list, dependencies, estimated_effort]
+  apply:
+    required: [implementation, tests, verification]
+  verify:
+    required: [test_results, spec_compliance, quality_gates]
+  archive:
+    required: [delta_specs, summary, lessons_learned]
