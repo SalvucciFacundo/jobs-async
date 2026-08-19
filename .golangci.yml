@@ -1,0 +1,46 @@
+# golangci-lint configuration (v2 format, requires golangci-lint >= v2.0).
+#
+# Not installed locally by default; the Makefile `lint` target runs
+# golangci-lint when present and falls back to `go vet` otherwise.
+version: "2"
+
+run:
+  concurrency: 4
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    # correctness
+    - govet            # built-in checks: copylocks, printf, struct tags, unreachable
+    - staticcheck      # deprecated APIs, common mistakes, simplifications
+    - errcheck         # unchecked error returns and type assertions
+    - ineffassign      # assignments never read
+    - unused           # unused variables, functions, types
+    # style
+    - revive           # naming conventions, exported symbols, comment style
+  settings:
+    errcheck:
+      check-type-assertions: true
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+          disabled: true # packages document themselves via their doc comments
+
+formatters:
+  enable:
+    - gofmt            # canonical formatting (gofmt -s style)
+  settings:
+    gofmt:
+      simplify: true
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 50
+  exclusions:
+    paths:
+      - vendor$
+      - third_party$
+      - testdata$
